@@ -25,3 +25,7 @@ mimir run       # Build and run
 mimir build     # Compile to binary
 mimir install . # Install locally
 ```
+
+### License
+
+MIT licensed. Built with love and a little bit of Odin.
