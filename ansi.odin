@@ -1,4 +1,4 @@
-package calmy
+package mug
 
 import "core:terminal/ansi"
 

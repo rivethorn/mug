@@ -1,4 +1,4 @@
-package calmy
+package mug
 
 import "core:fmt"
 import "core:math/rand"
@@ -12,7 +12,14 @@ new_steam_row :: proc(allocator := context.temp_allocator) -> string {
 }
 
 build_mug :: proc(top_steam, bottom_steam: string, target_height: int) -> []string {
-	base := [?]string{top_steam, bottom_steam, "  _.---. ", "( |`---'|", " \\|     |", "  `*___*'"}
+	base := [?]string{
+		top_steam,
+		bottom_steam,
+		"  _.---. ",
+		"( |`---'|",
+		" \\|     |",
+		"  `*___*'",
+	}
 
 	empty_row := strings.repeat(" ", 9, context.temp_allocator)
 	return pad_end(base[:], target_height, empty_row, context.temp_allocator)

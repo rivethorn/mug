@@ -1,6 +1,7 @@
-# muge
+# mug
 
-An [Odin](https://odin-lang.org) project managed via **Mimir**.
+A minimal, calm system fetch written in Odin with an animated steaming mug of tea.
+A port of [calmy](https://github.com/slntly/calmy).
 
 ## Quick Start
 

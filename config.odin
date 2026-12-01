@@ -1,4 +1,4 @@
-package calmy
+package mug
 
 import "core:fmt"
 import "core:time"
