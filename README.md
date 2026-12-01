@@ -4,7 +4,7 @@ A minimal, cozy system fetch written in Odin with an animated steaming mug of te
 A port of [calmy](https://github.com/slntly/calmy).
 
 <div align="center">
-    <img src="assets/preview.gif" style="width: 75%; height: auto;"/>
+    <img src="assets/preview.gif" style="width: 50%; height: auto;"/>
 </div>
 
 ## Install
