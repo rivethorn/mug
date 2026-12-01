@@ -3,6 +3,10 @@
 A minimal, cozy system fetch written in Odin with an animated steaming mug of tea.
 A port of [calmy](https://github.com/slntly/calmy).
 
+<div align="center">
+    <img src="assets/preview.gif" style="width: 75%; height: auto;"/>
+</div>
+
 ## Install
 
 You can use [Mimir](https://github.com/rivethorn/mimir) for the best dev experience:
