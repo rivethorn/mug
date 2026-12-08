@@ -11,7 +11,7 @@ Reports OS, CPU, memory, and available GPU details using Odin's system-info APIs
 
 ## Install
 
-You can use [Mimir](https://github.com/rivethorn/mimir) for the best dev experience:
+You can use [Mimir](https://github.com/rivethorn/mimir) for the best experience:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rivethorn/mimir/main/scripts/install.sh | bash
