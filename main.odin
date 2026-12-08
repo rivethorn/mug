@@ -31,10 +31,10 @@ main :: proc() {
 		if is_tty {
 			posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &orig_termios)
 		}
-		fmt.print(ansi.show_cursor())
+		fmt.printf("%s%s", ansi.sgr(ansi.RESET), ansi.show_cursor())
 	}
 
-	fmt.printf("%s%s\r\n", ansi.clear_screen(), ansi.hide_cursor())
+	fmt.printf("%s%s", ansi.clear_screen(), ansi.hide_cursor())
 
 	info := entries()
 	defer delete(info)
@@ -57,13 +57,17 @@ main :: proc() {
 			fmt.sbprintf(&frame_builder, "  %s   %s\r\n", mug_lines[i], info[i])
 		}
 
-		fmt.printf("%s%s%s", SYNC_START, strings.to_string(frame_builder), SYNC_END)
+		fmt.printf(
+			"%s%s%s%s",
+			SYNC_START,
+			ansi.clear_screen(),
+			strings.to_string(frame_builder),
+			SYNC_END,
+		)
 
-		if key_pressed_within(ANIMATION_SPEED) {
+		if key_pressed_within(ANIMATION_SPEED) || !running {
 			break
 		}
-
-		fmt.printf("\r%s", ansi.move_cursor_up(len(info)))
 
 		delete(top_steam)
 		top_steam = bottom_steam

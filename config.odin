@@ -1,6 +1,8 @@
 package mug
 
 import "core:fmt"
+import "core:terminal"
+import "core:terminal/ansi"
 import "core:time"
 
 /// Time taken for a frame to change
@@ -21,24 +23,14 @@ QUOTES := [?]string {
 	"breathe in, breathe out",
 }
 
-/// How wide the entry label will be, taking into account the
-/// addition of spaces at the end (longest label + 2 spaces)
+/// How wide the entry label will be, including its colon
 @(private = "file")
-LABEL_WIDTH :: 8
+LABEL_WIDTH :: 10
 
-@(private = "file")
-format_entry :: proc(label, value: string) -> string {
-	return fmt.aprintf("%-*s%s", LABEL_WIDTH, label, value, allocator = context.temp_allocator)
-}
-
-/// Lines of info that will be displayed to the side of the mug
-entries :: proc(allocator := context.allocator) -> []string {
-	list := make([]string, 6, allocator)
-	list[0] = format_entry("os", os_name())
-	list[1] = format_entry("kernel", kernel())
-	list[2] = format_entry("shell", shell())
-	list[3] = format_entry("uptime", uptime())
-	list[4] = ""
-	list[5] = motd(QUOTES[:])
-	return list
+format_entry :: proc(label, value: string, allocator := context.temp_allocator) -> string {
+	padded_label := fmt.aprintf("%-*s  ", LABEL_WIDTH, label, allocator = allocator)
+	if terminal.color_enabled {
+		padded_label = ansi.color(padded_label, ansi.BOLD + ";" + ansi.FG_CYAN, allocator)
+	}
+	return fmt.aprintf("%s%s", padded_label, value, allocator = allocator)
 }

@@ -12,7 +12,11 @@ new_steam_row :: proc(allocator := context.temp_allocator) -> string {
 }
 
 build_mug :: proc(top_steam, bottom_steam: string, target_height: int) -> []string {
+	empty_row := strings.repeat(" ", 9, context.temp_allocator)
 	base := [?]string{
+		empty_row,
+		empty_row,
+		empty_row,
 		top_steam,
 		bottom_steam,
 		"  _.---. ",
@@ -21,7 +25,6 @@ build_mug :: proc(top_steam, bottom_steam: string, target_height: int) -> []stri
 		"  `*___*'",
 	}
 
-	empty_row := strings.repeat(" ", 9, context.temp_allocator)
 	return pad_end(base[:], target_height, empty_row, context.temp_allocator)
 }
 

@@ -1,10 +1,12 @@
 # ☕ mug
 
 A minimal, cozy system fetch written in Odin with an animated steaming mug of tea.
-A port of [calmy](https://github.com/slntly/calmy).
+Inspired by [calmy](https://github.com/slntly/calmy).
+
+Reports OS, CPU, memory, and available GPU details using Odin's system-info APIs and Linux DRM metadata, with terminal-aware color.
 
 <div align="center">
-    <img src="assets/preview.gif" style="width: 50%; height: auto;"/>
+    <img src="assets/preview.png" style="width: 75%; height: auto;"/>
 </div>
 
 ## Install

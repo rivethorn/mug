@@ -1,12 +1,13 @@
 package mug
 
+import "base:runtime"
 import "core:fmt"
-import "core:math"
 import "core:math/rand"
 import "core:os"
-import "core:path/filepath"
-import "core:strconv"
 import "core:strings"
+import "core:sys/info"
+import "core:terminal"
+import "core:terminal/ansi"
 
 motd :: proc(quotes: []string) -> string {
 	if len(quotes) == 0 {
@@ -15,82 +16,313 @@ motd :: proc(quotes: []string) -> string {
 	return rand.choice(quotes)
 }
 
-user :: proc() -> string {
-	val, ok := os.lookup_env("USER", context.temp_allocator)
-	if !ok || len(val) == 0 {
-		return "user"
-	}
-	return strings.trim_space(val)
-}
-
-hostname :: proc() -> string {
-	data, err := os.read_entire_file("/etc/hostname", context.temp_allocator)
-	if err != nil {
-		return "hostname"
-	}
-	return strings.trim_space(string(data))
-}
-
-os_name :: proc() -> string {
-	data, err := os.read_entire_file("/etc/os-release", context.temp_allocator)
-	if err != nil {
-		return "Linux"
-	}
-
-	prefix :: "PRETTY_NAME="
-	content := string(data)
-
-	for line in strings.split_lines_iterator(&content) {
-		if strings.has_prefix(line, prefix) {
-			trimmed := strings.trim_prefix(line, prefix)
-			cleaned, _ := strings.remove_all(trimmed, "\"", context.temp_allocator)
-			return cleaned
+entries :: proc(allocator := context.allocator) -> [dynamic]string {
+	gpu_count := 0
+	when ODIN_OS == .Windows {
+		gpu_it: info.GPU_Iterator
+		for _, _ in info.iterate_gpus(&gpu_it) {
+			gpu_count += 1
 		}
 	}
 
-	return "Linux"
+	entries := make([dynamic]string, 0, 14 + 2 * gpu_count, allocator)
+	user := os.get_env("USER", allocator)
+	if len(user) == 0 {
+		user = "user"
+	}
+	host := os.get_env("HOSTNAME", allocator)
+	if len(host) == 0 {
+		if data, err := os.read_entire_file("/etc/hostname", allocator); err == nil {
+			host = strings.trim_space(string(data))
+		}
+	}
+	if len(host) == 0 {
+		host = "host"
+	}
+
+	identity := fmt.aprintf("%s@%s", user, host, allocator = allocator)
+	if terminal.color_enabled {
+		identity = ansi.color(identity, ansi.BOLD + ";" + ansi.FG_YELLOW, allocator)
+	}
+	append(&entries, identity)
+	append(&entries, strings.repeat("-", len(user)+1+len(host), allocator))
+	append(&entries, format_entry("odin:", ODIN_VERSION, allocator))
+
+	if version, ok := info.os_version(allocator); ok {
+		defer info.destroy_os_version(version, allocator)
+		os_name := version.full
+		kernel_name := fmt.aprintf(
+			"%d.%d.%d",
+			version.kernel.major,
+			version.kernel.minor,
+			version.kernel.patch,
+			allocator = allocator,
+		)
+		if version.platform == .Linux {
+			name, separator, release := strings.partition(version.full, ", Linux ")
+			if separator != "" {
+				os_name = name
+				kernel_name = fmt.aprintf("Linux %s", release, allocator = allocator)
+			}
+		}
+		append(&entries, format_entry(
+			"os:",
+			fmt.aprintf("%s %s", os_name, architecture_name(), allocator = allocator),
+			allocator,
+		))
+		append(&entries, format_entry("kernel:", kernel_name, allocator))
+	} else {
+		append(&entries, format_entry("os:", "unavailable", allocator))
+		append(&entries, format_entry("kernel:", "unavailable", allocator))
+	}
+
+	cpu := info.cpu_name()
+	if len(cpu) == 0 {
+		cpu = "unavailable"
+	}
+	append(&entries, format_entry("cpu:", cpu, allocator))
+
+	if physical, logical, ok := info.cpu_core_count(); ok {
+		append(
+			&entries,
+			format_entry(
+				"cores:",
+				fmt.aprintf("%d physical / %d logical", physical, logical, allocator = allocator),
+				allocator,
+			),
+		)
+	} else {
+		append(&entries, format_entry("cores:", "unavailable", allocator))
+	}
+
+	if total_ram, free_ram, total_swap, free_swap, ok := info.ram_stats(); ok {
+		used_ram := max(0, total_ram-free_ram)
+		used_swap := max(0, total_swap-free_swap)
+		ram_percent, swap_percent: i64
+		if total_ram > 0 {
+			ram_percent = used_ram * 100 / total_ram
+		}
+		if total_swap > 0 {
+			swap_percent = used_swap * 100 / total_swap
+		}
+		append(
+			&entries,
+			format_entry(
+				"memory:",
+				fmt.aprintf(
+					"%#.1M / %#.1M (%d%%)",
+					used_ram,
+					total_ram,
+					ram_percent,
+					allocator = allocator,
+				),
+				allocator,
+			),
+		)
+		append(
+			&entries,
+			format_entry(
+				"swap:",
+				fmt.aprintf(
+					"%#.1M / %#.1M (%d%%)",
+					used_swap,
+					total_swap,
+					swap_percent,
+					allocator = allocator,
+				),
+				allocator,
+			),
+		)
+	} else {
+		append(&entries, format_entry("memory:", "unavailable", allocator))
+		append(&entries, format_entry("swap:", "unavailable", allocator))
+	}
+
+	when ODIN_OS == .Windows {
+		if gpu_count > 0 {
+			gpu_it: info.GPU_Iterator
+			for gpu, index in info.iterate_gpus(&gpu_it) {
+				append(
+					&entries,
+					format_entry(
+						fmt.aprintf("gpu %d:", index+1, allocator = allocator),
+						combine_gpu_details(gpu.vendor, gpu.model, gpu.driver, allocator),
+						allocator,
+					),
+				)
+			}
+		} else {
+			append(&entries, format_entry("gpu:", "none detected", allocator))
+		}
+	} else when ODIN_OS == .Linux {
+		linux_gpu_count, gpu_detection_available := append_linux_gpus(&entries, allocator)
+		if linux_gpu_count == 0 {
+			status := "none detected"
+			if !gpu_detection_available {
+				status = "detection unavailable"
+			}
+			append(&entries, format_entry("gpu:", status, allocator))
+		}
+	} else {
+		append(&entries, format_entry("gpu:", "enumeration unavailable", allocator))
+	}
+
+	append(&entries, "")
+	quote := motd(QUOTES[:])
+	if terminal.color_enabled {
+		quote = ansi.color(quote, ansi.FG_YELLOW, allocator)
+	}
+	append(&entries, quote)
+
+	return entries
 }
 
-kernel :: proc() -> string {
-	data, err := os.read_entire_file("/proc/sys/kernel/osrelease", context.temp_allocator)
+@(private = "file")
+append_linux_gpus :: proc(entries: ^[dynamic]string, allocator: runtime.Allocator) -> (count: int, available: bool) {
+	devices, err := os.read_directory_by_path("/sys/class/drm", -1, allocator)
 	if err != nil {
-		return "unknown"
+		return 0, false
+	}
+	defer os.file_info_slice_delete(devices, allocator)
+	available = true
+
+	for device in devices {
+		if !is_drm_card(device.name) {
+			continue
+		}
+
+		vendor_id, vendor_ok := read_linux_gpu_value(device.name, "vendor", allocator)
+		device_id, device_ok := read_linux_gpu_value(device.name, "device", allocator)
+		if !vendor_ok || !device_ok {
+			append(entries, format_entry(
+				fmt.aprintf("gpu %d:", count+1, allocator = allocator),
+				fmt.aprintf("%s metadata unavailable", device.name, allocator = allocator),
+				allocator,
+			))
+			count += 1
+			continue
+		}
+
+		vendor := vendor_id
+		switch vendor_id {
+		case "0x8086": vendor = "Intel"
+		case "0x10de": vendor = "NVIDIA"
+		case "0x1002": vendor = "AMD"
+		}
+
+		driver, pci_slot := read_linux_gpu_driver(device.name, allocator)
+		model := fmt.aprintf("PCI %s:%s", vendor_id, device_id, allocator = allocator)
+		if driver == "nvidia" && len(pci_slot) > 0 {
+			model = read_nvidia_gpu_model(pci_slot, model, allocator)
+		}
+
+		append(
+			entries,
+			format_entry(
+				fmt.aprintf("gpu %d:", count+1, allocator = allocator),
+				combine_gpu_details(vendor, model, driver, allocator),
+				allocator,
+			),
+		)
+		count += 1
 	}
 
-	trimmed := strings.trim_space(string(data))
-	if len(trimmed) == 0 {
-		return "unknown"
-	}
-
-	ver, _, _ := strings.partition(trimmed, "-")
-	return ver
+	return
 }
 
-shell :: proc() -> string {
-	val, ok := os.lookup_env("SHELL", context.temp_allocator)
-	if !ok || len(val) == 0 {
-		return "sh"
+@(private = "file")
+combine_gpu_details :: proc(vendor, model, driver: string, allocator: runtime.Allocator) -> string {
+	name := model
+	if len(name) == 0 {
+		name = vendor
+	} else if !strings.has_prefix(name, vendor) {
+		name = fmt.aprintf("%s %s", vendor, name, allocator = allocator)
 	}
-	base := filepath.base(val)
-	return len(base) > 0 ? base : "sh"
+	if len(driver) == 0 || driver == "unknown" {
+		return name
+	}
+	return fmt.aprintf("%s [%s]", name, driver, allocator = allocator)
 }
 
-uptime :: proc() -> string {
-	data, err := os.read_entire_file("/proc/uptime", context.temp_allocator)
+@(private = "file")
+architecture_name :: proc() -> string {
+	if ODIN_ARCH == .amd64 {
+		return "x86_64"
+	}
+	if ODIN_ARCH == .i386 {
+		return "i686"
+	}
+	if ODIN_ARCH == .arm64 {
+		return "aarch64"
+	}
+	if ODIN_ARCH == .arm32 {
+		return "arm"
+	}
+	return ODIN_ARCH_STRING
+}
+
+@(private = "file")
+is_drm_card :: proc(name: string) -> bool {
+	if !strings.has_prefix(name, "card") {
+		return false
+	}
+	suffix := strings.trim_prefix(name, "card")
+	if len(suffix) == 0 {
+		return false
+	}
+	for c in suffix {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+read_linux_gpu_value :: proc(card, field: string, allocator: runtime.Allocator) -> (value: string, ok: bool) {
+	path := fmt.aprintf("/sys/class/drm/%s/device/%s", card, field, allocator = allocator)
+	data, err := os.read_entire_file(path, allocator)
 	if err != nil {
-		return "0d 0h 0m"
+		return "", false
+	}
+	return strings.trim_space(string(data)), true
+}
+
+@(private = "file")
+read_linux_gpu_driver :: proc(card: string, allocator: runtime.Allocator) -> (driver, pci_slot: string) {
+	path := fmt.aprintf("/sys/class/drm/%s/device/uevent", card, allocator = allocator)
+	data, err := os.read_entire_file(path, allocator)
+	if err != nil {
+		return "unknown", ""
 	}
 
-	first, _, _ := strings.partition(string(data), " ")
-	secs, parse_ok := strconv.parse_f64(first)
-	if !parse_ok {
-		secs = 0.0
+	content := string(data)
+	for line in strings.split_lines_iterator(&content) {
+		if strings.has_prefix(line, "DRIVER=") {
+			driver = strings.trim_prefix(line, "DRIVER=")
+		} else if strings.has_prefix(line, "PCI_SLOT_NAME=") {
+			pci_slot = strings.trim_prefix(line, "PCI_SLOT_NAME=")
+		}
+	}
+	if len(driver) == 0 {
+		driver = "unknown"
+	}
+	return
+}
+
+@(private = "file")
+read_nvidia_gpu_model :: proc(pci_slot, fallback: string, allocator: runtime.Allocator) -> string {
+	path := fmt.aprintf("/proc/driver/nvidia/gpus/%s/information", pci_slot, allocator = allocator)
+	data, err := os.read_entire_file(path, allocator)
+	if err != nil {
+		return fallback
 	}
 
-	total_mins := int(math.round(secs)) / 60
-	days       := total_mins / 1440
-	hours      := (total_mins % 1440) / 60
-	mins       := total_mins % 60
-
-	return fmt.aprintf("%dd %dh %dm", days, hours, mins, allocator = context.temp_allocator)
+	content := string(data)
+	for line in strings.split_lines_iterator(&content) {
+		if strings.has_prefix(line, "Model:") {
+			return strings.trim_space(strings.trim_prefix(line, "Model:"))
+		}
+	}
+	return fallback
 }
