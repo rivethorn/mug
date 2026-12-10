@@ -19,6 +19,8 @@ package_count_cache: struct {
 	checked_at: time.Tick,
 }
 
+quote_cache: string
+
 motd :: proc(quotes: []string) -> string {
 	if len(quotes) == 0 {
 		return "stay calm..."
@@ -217,7 +219,10 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 	}
 
 	append(&entries, "")
-	quote := motd(QUOTES[:])
+	if len(quote_cache) == 0 {
+		quote_cache = motd(QUOTES[:])
+	}
+	quote := quote_cache
 	if terminal.color_enabled {
 		quote = ansi.color(quote, ansi.FG_YELLOW, allocator)
 	}
