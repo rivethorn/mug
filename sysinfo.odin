@@ -94,6 +94,19 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 		append(&entries, format_entry("kernel:", "unavailable", allocator))
 	}
 
+	if packages, manager, ok := system_package_count(allocator); ok {
+		append(
+			&entries,
+			format_entry(
+				"packages:",
+				fmt.aprintf("%d (%s)", packages, manager, allocator = allocator),
+				allocator,
+			),
+		)
+	} else {
+		append(&entries, format_entry("packages:", "unavailable", allocator))
+	}
+
 	cpu := info.cpu_name()
 	if len(cpu) == 0 {
 		cpu = "unavailable"
@@ -174,19 +187,6 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 		)
 	} else {
 		append(&entries, format_entry("disk:", "unavailable", allocator))
-	}
-
-	if packages, manager, ok := system_package_count(allocator); ok {
-		append(
-			&entries,
-			format_entry(
-				"packages:",
-				fmt.aprintf("%d (%s)", packages, manager, allocator = allocator),
-				allocator,
-			),
-		)
-	} else {
-		append(&entries, format_entry("packages:", "unavailable", allocator))
 	}
 
 	when ODIN_OS == .Windows {
