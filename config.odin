@@ -5,6 +5,9 @@ import "core:terminal"
 import "core:terminal/ansi"
 import "core:time"
 
+/// Application version shown by -version
+APP_VERSION :: "0.1.0"
+
 /// Time taken for a frame to change
 ANIMATION_SPEED :: 350 * time.Millisecond
 

@@ -6,6 +6,7 @@ import "core:math/rand"
 import "core:os"
 import "core:strings"
 import "core:sys/info"
+import "core:sys/posix"
 import "core:terminal"
 import "core:terminal/ansi"
 
@@ -110,9 +111,9 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 			format_entry(
 				"memory:",
 				fmt.aprintf(
-					"%#.1M / %#.1M (%d%%)",
-					used_ram,
-					total_ram,
+					"%.2f GiB / %.2f GiB (%d%%)",
+					gib(used_ram),
+					gib(total_ram),
 					ram_percent,
 					allocator = allocator,
 				),
@@ -124,9 +125,9 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 			format_entry(
 				"swap:",
 				fmt.aprintf(
-					"%#.1M / %#.1M (%d%%)",
-					used_swap,
-					total_swap,
+					"%.2f GiB / %.2f GiB (%d%%)",
+					gib(used_swap),
+					gib(total_swap),
 					swap_percent,
 					allocator = allocator,
 				),
@@ -136,6 +137,39 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 	} else {
 		append(&entries, format_entry("memory:", "unavailable", allocator))
 		append(&entries, format_entry("swap:", "unavailable", allocator))
+	}
+
+	if used_disk, total_disk, disk_percent, filesystem, ok := root_disk_info(allocator); ok {
+		append(
+			&entries,
+			format_entry(
+				"disk:",
+				fmt.aprintf(
+					"/: %.2f GiB / %.2f GiB (%d%%) - %s",
+					gib(used_disk),
+					gib(total_disk),
+					disk_percent,
+					filesystem,
+					allocator = allocator,
+				),
+				allocator,
+			),
+		)
+	} else {
+		append(&entries, format_entry("disk:", "unavailable", allocator))
+	}
+
+	if packages, manager, ok := system_package_count(allocator); ok {
+		append(
+			&entries,
+			format_entry(
+				"packages:",
+				fmt.aprintf("%d (%s)", packages, manager, allocator = allocator),
+				allocator,
+			),
+		)
+	} else {
+		append(&entries, format_entry("packages:", "unavailable", allocator))
 	}
 
 	when ODIN_OS == .Windows {
@@ -175,6 +209,104 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 	append(&entries, quote)
 
 	return entries
+}
+
+@(private = "file")
+gib :: proc(bytes: i64) -> f64 {
+	return f64(bytes) / f64(1024 * 1024 * 1024)
+}
+
+@(private = "file")
+root_disk_info :: proc(allocator: runtime.Allocator) -> (used, total: i64, percent: i64, filesystem: string, ok: bool) {
+	when ODIN_OS == .Windows {
+		return 0, 0, 0, "", false
+	} else when ODIN_OS == .Linux || ODIN_OS == .Darwin || ODIN_OS == .FreeBSD || ODIN_OS == .OpenBSD || ODIN_OS == .NetBSD {
+		stats: posix.statvfs_t
+		if posix.statvfs(cstring("/"), &stats) != .OK {
+			return 0, 0, 0, "", false
+		}
+
+		block_size := i64(stats.f_frsize)
+		if block_size == 0 {
+			block_size = i64(stats.f_bsize)
+		}
+		total = i64(stats.f_blocks) * block_size
+		free := i64(stats.f_bavail) * block_size
+		used = max(0, total-free)
+		if total > 0 {
+			percent = used * 100 / total
+		}
+		filesystem = root_filesystem(allocator)
+		if len(filesystem) == 0 {
+			filesystem = "unknown"
+		}
+		return used, total, percent, filesystem, true
+	} else {
+		return 0, 0, 0, "", false
+	}
+}
+
+@(private = "file")
+root_filesystem :: proc(allocator: runtime.Allocator) -> string {
+	when ODIN_OS == .Linux {
+		data, err := os.read_entire_file("/proc/mounts", allocator)
+		if err != nil {
+			return ""
+		}
+		content := string(data)
+		for line in strings.split_lines_iterator(&content) {
+			fields := strings.fields(line)
+			if len(fields) >= 3 && fields[1] == "/" {
+				return fields[2]
+			}
+		}
+	} else when ODIN_OS == .Darwin {
+		data, err := os.read_entire_file("/etc/fstab", allocator)
+		if err == nil {
+			content := string(data)
+			for line in strings.split_lines_iterator(&content) {
+				fields := strings.fields(line)
+				if len(fields) >= 3 && fields[1] == "/" {
+					return fields[2]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+@(private = "file")
+system_package_count :: proc(allocator: runtime.Allocator) -> (count: int, manager: string, ok: bool) {
+	when ODIN_OS == .Linux {
+		pacman_entries, err := os.read_directory_by_path("/var/lib/pacman/local", -1, allocator)
+		if err == nil {
+			defer os.file_info_slice_delete(pacman_entries, allocator)
+			pacman_count := 0
+			for entry in pacman_entries {
+				if entry.name != "." && entry.name != ".." {
+					pacman_count += 1
+				}
+			}
+			if pacman_count > 0 {
+				return pacman_count, "pacman", true
+			}
+		}
+
+		status, status_err := os.read_entire_file("/var/lib/dpkg/status", allocator)
+		if status_err == nil {
+			dpkg_count := 0
+			content := string(status)
+			for line in strings.split_lines_iterator(&content) {
+				if strings.has_prefix(line, "Package:") {
+					dpkg_count += 1
+				}
+			}
+			if dpkg_count > 0 {
+				return dpkg_count, "dpkg", true
+			}
+		}
+	}
+	return 0, "", false
 }
 
 @(private = "file")

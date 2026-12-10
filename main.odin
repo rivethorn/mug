@@ -14,6 +14,13 @@ handle_signal :: proc "c" (sig: posix.Signal) {
 }
 
 main :: proc() {
+	for i := 1; i < len(os.args); i += 1 {
+		if os.args[i] == "-version" || os.args[i] == "--version" {
+			fmt.printfln("mug %s", APP_VERSION)
+			return
+		}
+	}
+
 	posix.signal(.SIGINT, handle_signal)
 	posix.signal(.SIGTERM, handle_signal)
 
@@ -38,6 +45,7 @@ main :: proc() {
 
 	info := entries()
 	defer delete(info)
+	last_info_refresh := time.tick_now()
 
 	top_steam := new_steam_row(context.allocator)
 	bottom_steam := new_steam_row(context.allocator)
@@ -50,6 +58,12 @@ main :: proc() {
 	defer strings.builder_destroy(&frame_builder)
 
 	for running {
+		if time.duration_seconds(time.tick_since(last_info_refresh)) >= 1.0 {
+			delete(info)
+			info = entries()
+			last_info_refresh = time.tick_now()
+		}
+
 		strings.builder_reset(&frame_builder)
 
 		mug_lines := build_mug(top_steam, bottom_steam, len(info))

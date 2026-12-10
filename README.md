@@ -4,6 +4,7 @@ A minimal, cozy system fetch written in Odin with an animated steaming mug of te
 Inspired by [calmy](https://github.com/slntly/calmy).
 
 Reports OS, CPU, memory, and available GPU details using Odin's system-info APIs and Linux DRM metadata, with terminal-aware color.
+Dynamic memory, disk, and package totals refresh once per second. Use `mug -version` to print the app version.
 
 <div align="center">
     <img src="assets/preview.png" style="width: 75%; height: auto;"/>
