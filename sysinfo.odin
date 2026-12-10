@@ -9,6 +9,15 @@ import "core:sys/info"
 import "core:sys/posix"
 import "core:terminal"
 import "core:terminal/ansi"
+import "core:time"
+
+package_count_cache: struct {
+	count:      int,
+	manager:    string,
+	ok:         bool,
+	initialized: bool,
+	checked_at: time.Tick,
+}
 
 motd :: proc(quotes: []string) -> string {
 	if len(quotes) == 0 {
@@ -29,9 +38,15 @@ entries :: proc(allocator := context.allocator) -> [dynamic]string {
 	entries := make([dynamic]string, 0, 14 + 2 * gpu_count, allocator)
 	user := os.get_env("USER", allocator)
 	if len(user) == 0 {
+		user = os.get_env("USERNAME", allocator)
+	}
+	if len(user) == 0 {
 		user = "user"
 	}
 	host := os.get_env("HOSTNAME", allocator)
+	if len(host) == 0 {
+		host = os.get_env("COMPUTERNAME", allocator)
+	}
 	if len(host) == 0 {
 		if data, err := os.read_entire_file("/etc/hostname", allocator); err == nil {
 			host = strings.trim_space(string(data))
@@ -277,6 +292,18 @@ root_filesystem :: proc(allocator: runtime.Allocator) -> string {
 
 @(private = "file")
 system_package_count :: proc(allocator: runtime.Allocator) -> (count: int, manager: string, ok: bool) {
+	if package_count_cache.initialized &&
+	   time.tick_since(package_count_cache.checked_at) < 60 * time.Second {
+		return package_count_cache.count, package_count_cache.manager, package_count_cache.ok
+	}
+	defer {
+		package_count_cache.count = count
+		package_count_cache.manager = manager
+		package_count_cache.ok = ok
+		package_count_cache.initialized = true
+		package_count_cache.checked_at = time.tick_now()
+	}
+
 	when ODIN_OS == .Linux {
 		pacman_entries, err := os.read_directory_by_path("/var/lib/pacman/local", -1, allocator)
 		if err == nil {
@@ -292,21 +319,216 @@ system_package_count :: proc(allocator: runtime.Allocator) -> (count: int, manag
 			}
 		}
 
+		apk_entries, apk_err := os.read_directory_by_path("/lib/apk/db", -1, allocator)
+		if apk_err == nil {
+			defer os.file_info_slice_delete(apk_entries, allocator)
+			for entry in apk_entries {
+				if entry.name == "installed" {
+					installed, read_err := os.read_entire_file("/lib/apk/db/installed", allocator)
+					if read_err == nil {
+						apk_count := 0
+						content := string(installed)
+						for line in strings.split_lines_iterator(&content) {
+							if strings.has_prefix(line, "P:") {
+								apk_count += 1
+							}
+						}
+						if apk_count > 0 {
+							return apk_count, "apk", true
+						}
+					}
+				}
+			}
+		}
+
 		status, status_err := os.read_entire_file("/var/lib/dpkg/status", allocator)
 		if status_err == nil {
 			dpkg_count := 0
 			content := string(status)
+			package_status: bool
 			for line in strings.split_lines_iterator(&content) {
 				if strings.has_prefix(line, "Package:") {
-					dpkg_count += 1
+					package_status = false
+				} else if line == "Status: install ok installed" {
+					package_status = true
+				} else if line == "" {
+					if package_status {
+						dpkg_count += 1
+					}
+					package_status = false
 				}
 			}
 			if dpkg_count > 0 {
 				return dpkg_count, "dpkg", true
 			}
 		}
+
+		if rpm_count, rpm_ok := count_command_lines(
+			[]string{"rpm", "-qa"},
+			allocator,
+		); rpm_ok && rpm_count > 0 {
+			return rpm_count, "rpm", true
+		}
+
+		if nix_count, nix_ok := count_command_lines(
+			[]string{"nix-store", "-q", "--references", "/run/current-system"},
+			allocator,
+		); nix_ok && nix_count > 0 {
+			return nix_count, "nix", true
+		}
+
+		if gentoo_count, gentoo_ok := count_command_lines(
+			[]string{"qlist", "-I"},
+			allocator,
+		); gentoo_ok && gentoo_count > 0 {
+			return gentoo_count, "Portage", true
+		}
+
+		if flatpak_count, flatpak_ok := count_command_lines(
+			[]string{"flatpak", "list", "--app", "--columns=application"},
+			allocator,
+		); flatpak_ok && flatpak_count > 0 {
+			return flatpak_count, "Flatpak", true
+		}
+
+		if snap_count, snap_ok := count_command_lines(
+			[]string{"snap", "list"},
+			allocator,
+		); snap_ok && snap_count > 1 {
+			return snap_count-1, "snap", true
+		}
+	} else when ODIN_OS == .Darwin {
+		if brew_count, brew_ok := count_command_lines(
+			[]string{"brew", "list", "--formula", "-1"},
+			allocator,
+		); brew_ok && brew_count > 0 {
+			cask_count, cask_ok := count_command_lines(
+				[]string{"brew", "list", "--cask", "-1"},
+				allocator,
+			)
+			if cask_ok {
+				brew_count += cask_count
+			}
+			return brew_count, "brew", true
+		}
+		if port_count, port_ok := count_command_lines(
+			[]string{"port", "-q", "installed"},
+			allocator,
+		); port_ok && port_count > 0 {
+			return port_count, "MacPorts", true
+		}
+	} else when ODIN_OS == .FreeBSD || ODIN_OS == .OpenBSD || ODIN_OS == .NetBSD {
+		if pkg_count, pkg_ok := count_directory_entries(
+			"/var/db/pkg",
+			allocator,
+		); pkg_ok && pkg_count > 0 {
+			return pkg_count, "pkg", true
+		}
+	} else when ODIN_OS == .Windows {
+		if winget_count, winget_ok := count_winget_output(allocator); winget_ok && winget_count > 0 {
+			return winget_count, "winget", true
+		}
+		if choco_count, choco_ok := count_command_lines(
+			[]string{"choco", "list", "--local-only", "--limit-output"},
+			allocator,
+		); choco_ok && choco_count > 0 {
+			return choco_count, "Chocolatey", true
+		}
+		if scoop_count, scoop_ok := count_command_lines(
+			[]string{"scoop", "list"},
+			allocator,
+		); scoop_ok && scoop_count > 1 {
+			return scoop_count-1, "scoop", true
+		}
 	}
 	return 0, "", false
+}
+
+@(private = "file")
+count_directory_entries :: proc(path: string, allocator: runtime.Allocator) -> (count: int, ok: bool) {
+	entries, err := os.read_directory_by_path(path, -1, allocator)
+	if err != nil {
+		return 0, false
+	}
+	defer os.file_info_slice_delete(entries, allocator)
+
+	for entry in entries {
+		if entry.name != "." && entry.name != ".." {
+			count += 1
+		}
+	}
+	return count, true
+}
+
+@(private = "file")
+count_directory_files :: proc(path: string, allocator: runtime.Allocator) -> (count: int, ok: bool) {
+	return count_directory_entries(path, allocator)
+}
+
+@(private = "file")
+count_command_lines :: proc(command: []string, allocator: runtime.Allocator) -> (count: int, ok: bool) {
+	state, stdout, stderr, err := os.process_exec(
+		os.Process_Desc{command = command},
+		allocator,
+	)
+	defer delete(stdout, allocator)
+	defer delete(stderr, allocator)
+	if err != nil || !state.success {
+		return 0, false
+	}
+
+	content := string(stdout)
+	for line in strings.split_lines_iterator(&content) {
+		trimmed := strings.trim_space(line)
+		if len(trimmed) > 0 {
+			count += 1
+		}
+	}
+	return count, true
+}
+
+@(private = "file")
+count_winget_output :: proc(allocator: runtime.Allocator) -> (count: int, ok: bool) {
+	state, stdout, stderr, err := os.process_exec(
+		os.Process_Desc{
+			command = []string{
+				"winget",
+				"list",
+				"--accept-source-agreements",
+				"--disable-interactivity",
+			},
+		},
+		allocator,
+	)
+	defer delete(stdout, allocator)
+	defer delete(stderr, allocator)
+	if err != nil || !state.success {
+		return 0, false
+	}
+
+	past_header_separator := false
+	content := string(stdout)
+	for line in strings.split_lines_iterator(&content) {
+		trimmed := strings.trim_space(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		if !past_header_separator {
+			dashes_only := true
+			for c in trimmed {
+				if c != '-' && c != ' ' {
+					dashes_only = false
+					break
+				}
+			}
+			if dashes_only && strings.contains(trimmed, "-") {
+				past_header_separator = true
+			}
+			continue
+		}
+		count += 1
+	}
+	return count, past_header_separator
 }
 
 @(private = "file")
